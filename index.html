@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>水切りゲーム</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { margin: 0; overflow: hidden; font-family: 'Helvetica Neue', 'Arial', sans-serif; user-select: none; }
+        canvas { display: block; background: linear-gradient(to bottom, #87ceeb 0%, #f0f8ff 70%); }
+        .ui-container { position: absolute; top: 20px; left: 20px; color: white; text-shadow: 1px 1px 3px rgba(0,0,0,0.5); font-size: 1.5rem; font-weight: bold; }
+        .result-container { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); background-color: rgba(0, 0, 0, 0.6); color: white; padding: 2rem 3rem; border-radius: 1rem; text-align: center; font-size: 1.8rem; display: none; cursor: pointer; box-shadow: 0 4px 15px rgba(0,0,0,0.5); }
+        .result-container h2 { font-size: 3rem; margin: 0 0 0.5rem; }
+        .result-container p { margin: 0.5rem 0; }
+        .result-container span { display: block; margin-top: 1.5rem; font-size: 1.2rem; opacity: 0.8; }
+        
+        #cheatNotification { position: absolute; top: -100px; left: 50%; transform: translateX(-50%); background-color: #2dd4bf; color: white; padding: 0.75rem 1.5rem; border-radius: 0 0 1rem 1rem; font-size: 1.2rem; font-weight: bold; box-shadow: 0 4px 10px rgba(0,0,0,0.3); transition: top 0.4s ease-in-out; z-index: 100; }
+
+        #stoneSelector { transition: opacity 0.3s, transform 0.3s; }
+        #stoneSelector button canvas { filter: drop-shadow(0 2px 3px rgba(0,0,0,0.4)); }
+        #stoneTooltip { position: absolute; bottom: 110px; left: 50%; transform: translateX(-50%); background-color: rgba(0, 0, 0, 0.7); color: white; padding: 0.5rem 1rem; border-radius: 0.5rem; font-size: 0.9rem; text-align: center; opacity: 0; visibility: hidden; transition: opacity 0.2s, visibility 0.2s; pointer-events: none; white-space: nowrap; }
+        #stoneTooltip.visible { opacity: 1; visibility: visible; }
+
+        #customStoneEditor { z-index: 200; transition: opacity 0.3s, visibility 0.3s; }
+        #customStoneEditor.hidden { opacity: 0; visibility: hidden; }
+        #shapeEditorCanvas { cursor: crosshair; background-color: #e0f2fe; }
+        .loader { border: 4px solid #f3f3f3; border-top: 4px solid #3498db; border-radius: 50%; width: 24px; height: 24px; animation: spin 1s linear infinite; }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+
+    </style>
+</head>
+<body class="bg-gray-800">
+
+    <canvas id="gameCanvas"></canvas>
+
+    <div id="uiContainer" class="ui-container">
+        <p>スキップ: <span id="skipCount">0</span></p>
+        <p>ハイスコア: <span id="highScore">0</span></p>
+    </div>
+
+    <div id="resultContainer" class="result-container">
+        <h2 id="finalScore"></h2>
+        <p>ハイスコア: <span id="finalHighScore"></span></p>
+        <span>クリックしてもう一度</span>
+    </div>
+    
+    <div id="cheatNotification"></div>
+
+    <div id="stoneSelector" class="absolute bottom-4 left-1/2 -translate-x-1/2 flex gap-4 p-2 bg-black/30 rounded-xl backdrop-blur-sm"></div>
+    <div id="stoneTooltip"></div>
+
+    <div id="customStoneEditor" class="hidden fixed inset-0 bg-black/60 flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl shadow-2xl p-6 w-full max-w-3xl text-gray-800">
+            <h2 class="text-2xl font-bold mb-4 text-center">ストーンエディター</h2>
+            <div class="grid md:grid-cols-2 gap-6">
+                <div>
+                    <p class="text-sm text-gray-600 mb-2">クリックして石の角を追加するか、AIに作ってもらおう！</p>
+                    <canvas id="shapeEditorCanvas" width="250" height="250" class="border-2 border-gray-300 rounded-lg mx-auto"></canvas>
+                </div>
+                <div class="flex flex-col justify-center">
+                    <div class="space-y-4">
+                        <div>
+                            <label for="frictionSlider" class="text-sm font-medium">おもさ (Friction)</label>
+                            <input id="frictionSlider" type="range" min="0.90" max="0.995" step="0.005" class="w-full">
+                        </div>
+                        <div>
+                            <label for="bounceSlider" class="text-sm font-medium">はねやすさ (Bounce)</label>
+                            <input id="bounceSlider" type="range" min="0.50" max="0.85" step="0.01" class="w-full">
+                        </div>
+                        <div>
+                            <label for="spinSlider" class="text-sm font-medium">スピンのかかりやすさ (Spin Bonus)</label>
+                            <input id="spinSlider" type="range" min="0.10" max="0.40" step="0.01" class="w-full">
+                        </div>
+                    </div>
+                     <!-- Gemini API Feature -->
+                    <div class="mt-6 border-t pt-4">
+                         <p class="text-sm font-semibold text-gray-700 mb-2">✨ AIに石を作ってもらう</p>
+                         <textarea id="aiPrompt" class="w-full p-2 border rounded-md text-sm" rows="2" placeholder="例: 星形のとがった石"></textarea>
+                         <button id="generateWithAiBtn" class="mt-2 w-full px-4 py-2 bg-gradient-to-r from-purple-500 to-indigo-600 text-white font-bold rounded-lg hover:opacity-90 transition flex items-center justify-center gap-2">
+                             <span id="aiBtnText">生成</span>
+                             <div id="aiLoader" class="loader hidden"></div>
+                         </button>
+                    </div>
+                </div>
+            </div>
+            <div class="flex justify-center gap-4 mt-6">
+                <button id="resetShapeBtn" class="px-4 py-2 bg-gray-200 rounded-lg hover:bg-gray-300 transition">リセット</button>
+                <button id="saveStoneBtn" class="px-6 py-2 bg-blue-500 text-white font-bold rounded-lg hover:bg-blue-600 transition">この石を使う</button>
+                <button id="closeEditorBtn" class="px-4 py-2 bg-red-500 text-white rounded-lg hover:bg-red-600 transition">閉じる</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // --- Canvas & DOM Elements ---
+        const canvas = document.getElementById('gameCanvas'), ctx = canvas.getContext('2d');
+        const uiContainer = document.getElementById('uiContainer'), skipCountEl = document.getElementById('skipCount'), highScoreEl = document.getElementById('highScore');
+        const resultContainer = document.getElementById('resultContainer'), finalScoreEl = document.getElementById('finalScore'), finalHighScoreEl = document.getElementById('finalHighScore');
+        const cheatNotification = document.getElementById('cheatNotification'), stoneSelector = document.getElementById('stoneSelector'), stoneTooltip = document.getElementById('stoneTooltip');
+        // Editor elements
+        const customStoneEditor = document.getElementById('customStoneEditor'), shapeEditorCanvas = document.getElementById('shapeEditorCanvas'), shapeCtx = shapeEditorCanvas.getContext('2d');
+        const frictionSlider = document.getElementById('frictionSlider'), bounceSlider = document.getElementById('bounceSlider'), spinSlider = document.getElementById('spinSlider');
+        const resetShapeBtn = document.getElementById('resetShapeBtn'), saveStoneBtn = document.getElementById('saveStoneBtn'), closeEditorBtn = document.getElementById('closeEditorBtn');
+        // Gemini AI elements
+        const aiPrompt = document.getElementById('aiPrompt'), generateWithAiBtn = document.getElementById('generateWithAiBtn');
+        const aiBtnText = document.getElementById('aiBtnText'), aiLoader = document.getElementById('aiLoader');
+
+        // --- Game State & Physics ---
+        let canvasWidth, canvasHeight, waterLevel, gameState = 'ready', stone = {}, ripples = [], skips = 0, highScore = 68, camera = { x: 0 }, startDragPos = null, currentDragPos = null, pointerHistory = [];
+        const MAX_SPIN = 0.3, GRAVITY = 0.22, INITIAL_STONE_Y_OFFSET = -40, MAX_POWER = 22;
+        let ninjaModeActive = false, cheatCodeBuffer = [];
+
+        // --- Stone Definitions ---
+        let stoneTypes = [
+            { id: 'classic', name: 'まるいし', description: 'バランスの取れた、定番の石。', physics: { bounce: -0.65, friction: 0.97, spinBonus: 0.25 } },
+            { id: 'flat', name: 'ひらたいし', description: '平たくて軽い石。よく跳ねるが失速も早い。', physics: { bounce: -0.80, friction: 0.95, spinBonus: 0.35 } },
+            { id: 'heavy', name: 'おもいし', description: '重くて丸い石。飛距離は出るが沈みやすい。', physics: { bounce: -0.55, friction: 0.99, spinBonus: 0.15 } },
+            { id: 'triangle', name: 'さんかくいし', description: '予測不能な動きをする奇跡の石。', physics: { bounce: -0.70, friction: 0.98, spinBonus: 0.20, chaos: 0.15 } }
+        ];
+        let currentStoneType = 'classic';
+        let customStoneData = {
+            vertices: [],
+            physics: { bounce: -0.65, friction: 0.97, spinBonus: 0.25 }
+        };
+
+        // --- Game Setup & Loop ---
+        function setup() {
+            canvasWidth = window.innerWidth;
+            canvasHeight = window.innerHeight;
+            canvas.width = canvasWidth;
+            canvas.height = canvasHeight;
+            waterLevel = canvasHeight * 0.8;
+            highScoreEl.textContent = highScore; 
+            setupStoneSelector();
+            setupEditor();
+            resetGame();
+        }
+
+        function resetGame() {
+            stone = { x: 120, y: waterLevel + INITIAL_STONE_Y_OFFSET, radius: 10, vx: 0, vy: 0, rotation: 0, rotationSpeed: 0 };
+            skips = 0; ripples = []; pointerHistory = [];
+            gameState = 'ready'; camera.x = 0;
+            skipCountEl.textContent = 0;
+            resultContainer.style.display = 'none';
+            uiContainer.style.display = 'block';
+            stoneSelector.style.opacity = '1';
+            stoneSelector.style.transform = 'translate(-50%, 0)';
+            stoneSelector.style.pointerEvents = 'auto';
+        }
+        
+        function gameLoop() {
+            update(); updateCamera(); draw(); requestAnimationFrame(gameLoop);
+        }
+        function update() {
+            if (gameState !== 'flying') return;
+            const currentGravity = ninjaModeActive ? GRAVITY * 0.8 : GRAVITY;
+            stone.vy += currentGravity; stone.x += stone.vx; stone.y += stone.vy; stone.rotation += stone.rotationSpeed;
+            if (stone.y + stone.radius > waterLevel && stone.vy > 0) handleWaterCollision();
+            if (stone.x < camera.x - 100 || stone.y > canvasHeight + 50) showResult();
+        }
+        function updateCamera() { if (gameState === 'flying') camera.x += (stone.x - canvasWidth / 3 - camera.x) * 0.05; }
+        
+        function handleWaterCollision() {
+            const stoneTypeData = stoneTypes.find(t => t.id === currentStoneType);
+            const physics = (currentStoneType === 'custom') ? customStoneData.physics : stoneTypeData.physics;
+            const spinEffect = -stone.rotationSpeed * physics.spinBonus, baseBounce = ninjaModeActive ? -0.85 : physics.bounce;
+            const bounceFactor = Math.min(-0.3, baseBounce + spinEffect), frictionFactor = ninjaModeActive ? 0.99 : physics.friction;
+            const minSpeedForSkip = ninjaModeActive ? 3 : 5;
+            if (stone.vy > 0 && stone.vy < 10 && Math.abs(stone.vx) > minSpeedForSkip) {
+                stone.y = waterLevel - stone.radius; stone.vy *= bounceFactor; 
+                if (physics.chaos && !ninjaModeActive) { stone.vy -= Math.random() * physics.chaos; stone.vx += (Math.random() - 0.5) * physics.chaos * 2; }
+                stone.vx *= frictionFactor; stone.rotationSpeed = (stone.rotationSpeed * 0.4) + (stone.vx * 0.005);
+                skips++; skipCountEl.textContent = skips; createRipple(stone.x, waterLevel, stone.vy);
+            } else { if (stone.vx < 0.1) showResult(); }
+        }
+        
+        function showResult() {
+            if (gameState === 'result') return;
+            gameState = 'result';
+            if (skips > highScore) { highScore = skips; highScoreEl.textContent = highScore; }
+            finalScoreEl.textContent = `${skips} スキップ`; finalHighScoreEl.textContent = highScore;
+            resultContainer.style.display = 'flex'; uiContainer.style.display = 'none';
+            stoneSelector.style.opacity = '0'; stoneSelector.style.transform = 'translate(-50%, 150%)'; stoneSelector.style.pointerEvents = 'none';
+        }
+
+        // --- Drawing ---
+        function draw() {
+            drawBackground(); drawParallaxHills();
+            ctx.save(); ctx.translate(-camera.x, 0);
+            if (gameState === 'ready' || gameState === 'aiming') { ctx.fillStyle = 'rgba(250, 235, 215, 0.3)'; ctx.fillRect(0, waterLevel + INITIAL_STONE_Y_OFFSET - 20, canvasWidth / 2, 60); }
+            drawRipples(); drawStone();
+            ctx.restore();
+            if (gameState === 'aiming' && startDragPos && currentDragPos) drawAimingUI();
+        }
+        function drawStone() {
+            ctx.save(); ctx.translate(stone.x, stone.y); ctx.rotate(stone.rotation);
+            drawStoneShape(ctx, currentStoneType, 0, 0, stone.radius);
+            ctx.restore();
+        }
+        function drawStoneShape(ictx, type, x, y, radius) {
+            ictx.fillStyle = ninjaModeActive ? '#374151' : '#6b7280'; ictx.strokeStyle = ninjaModeActive ? '#111827' : '#4b5563'; ictx.lineWidth = 2;
+            ictx.beginPath();
+            switch (type) {
+                case 'flat': ictx.ellipse(x, y, radius * 1.5, radius * 0.7, 0, 0, Math.PI * 2); break;
+                case 'heavy': ictx.arc(x, y, radius, 0, Math.PI * 2); break;
+                case 'triangle': ictx.moveTo(x, y - radius * 1.2); ictx.lineTo(x + radius * 1.2, y + radius * 0.8); ictx.lineTo(x - radius * 1.2, y + radius * 0.8); break;
+                case 'custom':
+                    if (customStoneData.vertices.length > 1) {
+                        const v = customStoneData.vertices[0]; ictx.moveTo(x + v.x * radius, y + v.y * radius);
+                        for (let i = 1; i < customStoneData.vertices.length; i++) { ictx.lineTo(x + customStoneData.vertices[i].x * radius, y + customStoneData.vertices[i].y * radius); }
+                    } break;
+                default: ictx.ellipse(x, y, radius * 1.2, radius, 0, 0, Math.PI * 2); break;
+            }
+            ictx.closePath(); ictx.fill(); ictx.stroke();
+        }
+
+        // --- UI Setup ---
+        function setupStoneSelector() {
+            stoneSelector.innerHTML = '';
+            const allStones = [...stoneTypes, {id: 'custom', name: 'カスタム', description: 'あなたが作った石。'}];
+            allStones.forEach(type => {
+                const button = document.createElement('button');
+                button.className = 'w-16 h-16 rounded-lg flex items-center justify-center transition-all duration-200 hover:bg-white/30';
+                button.dataset.stoneType = type.id;
+                if (type.id === 'custom') {
+                    button.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="stroke-white"><path d="M5 12h14"/><path d="M12 5v14"/></svg>';
+                    button.id = "customStoneBtn"; button.onclick = () => customStoneEditor.classList.remove('hidden');
+                } else {
+                    const canvasIcon = document.createElement('canvas'); canvasIcon.width = 50; canvasIcon.height = 50;
+                    button.appendChild(canvasIcon);
+                    drawStoneShape(canvasIcon.getContext('2d'), type.id, 25, 25, 12);
+                    button.addEventListener('click', () => { if (gameState === 'ready' || gameState === 'aiming') { currentStoneType = type.id; updateSelectorUI(); }});
+                }
+                button.addEventListener('mouseenter', () => { stoneTooltip.textContent = `${type.name}: ${type.description}`; stoneTooltip.classList.add('visible'); });
+                button.addEventListener('mouseleave', () => stoneTooltip.classList.remove('visible'));
+                stoneSelector.appendChild(button);
+            });
+            updateSelectorUI();
+        }
+        function updateSelectorUI() {
+            document.querySelectorAll('#stoneSelector button').forEach(button => {
+                button.classList.toggle('bg-white/40', button.dataset.stoneType === currentStoneType);
+                button.classList.toggle('scale-110', button.dataset.stoneType === currentStoneType);
+                button.classList.toggle('bg-white/20', button.dataset.stoneType !== currentStoneType);
+            });
+        }
+        
+        // --- Editor & Gemini API Logic ---
+        function setupEditor() {
+            closeEditorBtn.onclick = () => customStoneEditor.classList.add('hidden');
+            resetShapeBtn.onclick = () => { customStoneData.vertices = []; drawEditorShape(); };
+            saveStoneBtn.onclick = saveCustomStone;
+            shapeEditorCanvas.onclick = (e) => {
+                const rect = shapeEditorCanvas.getBoundingClientRect();
+                customStoneData.vertices.push({ x: e.clientX - rect.left, y: e.clientY - rect.top });
+                drawEditorShape();
+            };
+            generateWithAiBtn.onclick = generateStoneWithAI; // Connect AI button
+            resetEditorToDefaults();
+        }
+        
+        function resetEditorToDefaults() {
+            const defaults = stoneTypes.find(t=>t.id==='classic').physics;
+            frictionSlider.value = defaults.friction; bounceSlider.value = Math.abs(defaults.bounce); spinSlider.value = defaults.spinBonus;
+            customStoneData.vertices = []; drawEditorShape();
+        }
+        function drawEditorShape() {
+            shapeCtx.clearRect(0, 0, shapeEditorCanvas.width, shapeEditorCanvas.height);
+            if (customStoneData.vertices.length < 2) return;
+            shapeCtx.strokeStyle = "#3b82f6"; shapeCtx.lineWidth = 2; shapeCtx.beginPath();
+            shapeCtx.moveTo(customStoneData.vertices[0].x, customStoneData.vertices[0].y);
+            for (let i = 1; i < customStoneData.vertices.length; i++) { shapeCtx.lineTo(customStoneData.vertices[i].x, customStoneData.vertices[i].y); }
+            shapeCtx.closePath(); shapeCtx.stroke();
+            customStoneData.vertices.forEach(v => {
+                shapeCtx.fillStyle = "#ef4444"; shapeCtx.beginPath(); shapeCtx.arc(v.x, v.y, 3, 0, Math.PI * 2); shapeCtx.fill();
+            });
+        }
+        function saveCustomStone() {
+            if (customStoneData.vertices.length < 3) { customStoneData.vertices = []; } // Clear if shape is invalid
+            customStoneData.physics.friction = parseFloat(frictionSlider.value);
+            customStoneData.physics.bounce = -parseFloat(bounceSlider.value);
+            customStoneData.physics.spinBonus = parseFloat(spinSlider.value);
+            // Normalize vertices if they were drawn manually
+            if (customStoneData.vertices.length > 0 && customStoneData.vertices[0].x > 1) { // A simple check if normalization is needed
+                let centerX = 0, centerY = 0;
+                customStoneData.vertices.forEach(v => { centerX += v.x; centerY += v.y; });
+                centerX /= customStoneData.vertices.length; centerY /= customStoneData.vertices.length;
+                let maxDist = 0;
+                customStoneData.vertices.forEach(v => { maxDist = Math.max(maxDist, Math.sqrt(Math.pow(v.x - centerX, 2) + Math.pow(v.y - centerY, 2))); });
+                customStoneData.vertices = customStoneData.vertices.map(v => ({ x: (v.x - centerX) / maxDist, y: (v.y - centerY) / maxDist }));
+            }
+            const customBtn = document.getElementById('customStoneBtn');
+            customBtn.innerHTML = ''; const canvasIcon = document.createElement('canvas'); canvasIcon.width = 50; canvasIcon.height = 50; customBtn.appendChild(canvasIcon);
+            drawStoneShape(canvasIcon.getContext('2d'), 'custom', 25, 25, 12);
+            currentStoneType = 'custom'; updateSelectorUI(); customStoneEditor.classList.add('hidden');
+        }
+
+        async function generateStoneWithAI() {
+            const userPrompt = aiPrompt.value;
+            if (!userPrompt) { alert("作りたい石の説明を入力してください。"); return; }
+            
+            aiBtnText.classList.add('hidden'); aiLoader.classList.remove('hidden'); generateWithAiBtn.disabled = true;
+
+            const apiKey = ""; // APIキーはCanvas環境によって自動的に提供されます
+            const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-05-20:generateContent?key=${apiKey}`;
+            const systemPrompt = "You are a master stone skipping artisan. The user will describe a stone. Your task is to translate their description into game physics parameters and a 2D shape. Respond ONLY with a valid JSON object that conforms to the provided schema. `friction` (0.90-0.995) is weight/speed retention. `bounce` (-0.85 to -0.50) is bounciness (more negative is more bouncy). `spinBonus` (0.10-0.40) is spin effectiveness. `shape` is an array of 5-10 normalized {x, y} vertices for a polygon.";
+            
+            const payload = {
+                contents: [{ parts: [{ text: userPrompt }] }],
+                systemInstruction: { parts: [{ text: systemPrompt }] },
+                generationConfig: {
+                    responseMimeType: "application/json",
+                    responseSchema: {
+                        type: "OBJECT",
+                        properties: {
+                            "physics": {
+                                type: "OBJECT",
+                                properties: {
+                                    "friction": { "type": "NUMBER" },
+                                    "bounce": { "type": "NUMBER" },
+                                    "spinBonus": { "type": "NUMBER" }
+                                }
+                            },
+                            "shape": {
+                                type: "ARRAY",
+                                items: {
+                                    type: "OBJECT",
+                                    properties: { "x": { "type": "NUMBER" }, "y": { "type": "NUMBER" } }
+                                }
+                            }
+                        }
+                    }
+                }
+            };
+            
+            try {
+                const response = await fetch(apiUrl, {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+                });
+                if (!response.ok) throw new Error(`API Error: ${response.statusText}`);
+                const result = await response.json();
+                const generated = JSON.parse(result.candidates[0].content.parts[0].text);
+
+                // Apply generated data to editor
+                frictionSlider.value = generated.physics.friction;
+                bounceSlider.value = Math.abs(generated.physics.bounce);
+                spinSlider.value = generated.physics.spinBonus;
+                
+                // Scale normalized vertices to editor canvas size
+                const canvasCenter = 125; const canvasScale = 100;
+                customStoneData.vertices = generated.shape.map(v => ({
+                    x: v.x * canvasScale + canvasCenter,
+                    y: v.y * canvasScale + canvasCenter
+                }));
+                drawEditorShape();
+
+            } catch (error) {
+                console.error("Gemini API call failed:", error);
+                alert("AIによる石の生成に失敗しました。もう一度お試しください。");
+            } finally {
+                aiBtnText.classList.remove('hidden'); aiLoader.classList.add('hidden'); generateWithAiBtn.disabled = false;
+            }
+        }
+        
+        // --- Input Handling & Helpers ---
+        function handlePointerDown(e) {
+            const target = e.target || e.srcElement;
+            if (stoneSelector.contains(target) || customStoneEditor.contains(target) && !customStoneEditor.classList.contains('hidden')) return;
+            if (gameState !== 'ready') return;
+            const pos = { x: e.clientX, y: e.clientY, time: Date.now() };
+            pointerHistory = [pos];
+            stone.x = Math.max(30, Math.min(pos.x + camera.x, canvasWidth / 2 - 30));
+            stone.y = waterLevel + INITIAL_STONE_Y_OFFSET; 
+            gameState = 'aiming'; startDragPos = pos; currentDragPos = pos;
+            stoneSelector.style.opacity = '0'; stoneSelector.style.pointerEvents = 'none';
+        }
+        function handlePointerUp(e) {
+            if (gameState !== 'aiming') return; gameState = 'flying';
+            const dx = currentDragPos.x - startDragPos.x, dy = currentDragPos.y - startDragPos.y;
+            const power = Math.min(Math.sqrt(dx * dx + dy * dy) / 200, 1.0) * MAX_POWER;
+            stone.vx = Math.cos(Math.atan2(dy, dx)) * power; stone.vy = Math.sin(Math.atan2(dy, dx)) * power;
+            let initialSpin = 0;
+            let flickStartPoint = pointerHistory.find(p => p.time < Date.now() - 80);
+            if (flickStartPoint) {
+                initialSpin = Math.max(-MAX_SPIN, Math.min(MAX_SPIN, (currentDragPos.y - flickStartPoint.y) * 0.007));
+            }
+            stone.rotationSpeed = initialSpin;
+            startDragPos = null; currentDragPos = null; pointerHistory = [];
+        }
+        function createRipple(x, y, strength) { ripples.push({ x, y, radius: 0, maxRadius: Math.min(strength * 5, 80), alpha: 0.8 }); }
+        function drawBackground() { const skyGradient = ctx.createLinearGradient(0, 0, 0, waterLevel); skyGradient.addColorStop(0, '#60a5fa'); skyGradient.addColorStop(1, '#d5e7f7'); ctx.fillStyle = skyGradient; ctx.fillRect(0, 0, canvasWidth, canvasHeight); const waterGradient = ctx.createLinearGradient(0, waterLevel, 0, canvasHeight); waterGradient.addColorStop(0, '#3b82f6'); waterGradient.addColorStop(1, '#1e40af'); ctx.fillStyle = waterGradient; ctx.fillRect(0, waterLevel, canvasWidth, canvasHeight); }
+        function drawParallaxHills() { ctx.fillStyle = '#b0c4de'; for (let i = -1; i < 3; i++) { drawHill((canvasWidth * 1.2 * 0.8) * i + canvasWidth * 0.7 - (camera.x * 0.2) % (canvasWidth * 1.2 * 0.8), waterLevel, canvasWidth * 1.2, 180); } ctx.fillStyle = '#a0b4ce'; for (let i = -1; i < 3; i++) { drawHill((canvasWidth * 0.9 * 0.8) * i + canvasWidth * 0.2 - (camera.x * 0.5) % (canvasWidth * 0.9 * 0.8), waterLevel, canvasWidth * 0.9, 150); } }
+        function drawHill(x, y, width, height) { ctx.beginPath(); ctx.moveTo(x - width / 2, y); ctx.bezierCurveTo(x - width / 4, y - height, x + width / 4, y - height, x + width / 2, y); ctx.closePath(); ctx.fill(); }
+        function drawAimingUI() { const dx = currentDragPos.x - startDragPos.x, dy = currentDragPos.y - startDragPos.y, power = Math.min(Math.sqrt(dx * dx + dy * dy) / 200, 1.0), angle = Math.atan2(dy, dx), onScreenStoneX = stone.x - camera.x; ctx.save(); ctx.translate(onScreenStoneX, stone.y); ctx.strokeStyle = 'rgba(255, 255, 255, 0.7)'; ctx.lineWidth = 3; ctx.setLineDash([5, 10]); ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(Math.cos(angle) * 150 * power, Math.sin(angle) * 150 * power); ctx.stroke(); ctx.fillStyle = 'white'; ctx.font = '14px sans-serif'; ctx.textAlign = 'center'; ctx.fillText('パワー', 0, 40); ctx.fillStyle = 'rgba(255, 255, 255, 0.5)'; ctx.fillRect(-50, 45, 100, 10); ctx.fillStyle = `hsl(${120 * (1 - power)}, 100%, 50%)`; ctx.fillRect(-50, 45, 100 * power, 10); ctx.strokeStyle = 'white'; ctx.strokeRect(-50, 45, 100, 10); ctx.fillStyle = 'white'; ctx.fillText('ヒント: 離す瞬間に上下フリックでスピン！', 0, 80); ctx.restore(); }
+        function drawRipples() { for (let i = ripples.length - 1; i >= 0; i--) { const r = ripples[i]; r.radius += 1; r.alpha -= 0.01; if (r.alpha <= 0) { ripples.splice(i, 1); continue; } ctx.strokeStyle = `rgba(255, 255, 255, ${r.alpha})`; ctx.lineWidth = 2; ctx.beginPath(); ctx.ellipse(r.x, r.y, r.radius * 1.5, r.radius * 0.5, 0, 0, Math.PI * 2); ctx.stroke(); } }
+        function handlePointerMove(e) { if (gameState !== 'aiming') return; const pos = { x: e.clientX, y: e.clientY, time: Date.now() }; currentDragPos = pos; pointerHistory.push(pos); if (pointerHistory.length > 10) pointerHistory.shift(); }
+        function handleKeyDown(e) { const key = e.key.toLowerCase(); if (key.length !== 1 || !/[a-z]/.test(key)) return; cheatCodeBuffer.push(key); if (cheatCodeBuffer.length > 5) cheatCodeBuffer.shift(); if (cheatCodeBuffer.join('') === 'ninja') { ninjaModeActive = !ninjaModeActive; showNotification(ninjaModeActive ? 'ニンジャモード発動！' : '通常モードに戻りました'); cheatCodeBuffer = []; } }
+        function showNotification(message) { cheatNotification.textContent = message; cheatNotification.style.top = '0px'; setTimeout(() => { cheatNotification.style.top = '-100px'; }, 2500); }
+        
+        canvas.addEventListener('mousedown', (e) => handlePointerDown(e));
+        window.addEventListener('mousemove', (e) => handlePointerMove(e));
+        window.addEventListener('mouseup', (e) => handlePointerUp(e));
+        canvas.addEventListener('touchstart', (e) => handlePointerDown(e.touches[0]), { passive: false });
+        window.addEventListener('touchmove', (e) => { if (gameState === 'aiming') { e.preventDefault(); handlePointerMove(e.touches[0]); } }, { passive: false });
+        window.addEventListener('touchend', (e) => handlePointerUp(e.changedTouches[0]));
+        resultContainer.addEventListener('click', resetGame);
+        window.addEventListener('resize', setup);
+        window.addEventListener('keydown', handleKeyDown);
+
+        setup();
+        gameLoop();
+    </script>
+</body>
+</html>
+
